@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Noto Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Base body style with pixel background pattern */
+body {
+  font-family: var(--font-sans);
+}
+
+/* Custom Brutalist scrollbars style */
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-track {
+  background: #ffffff;
+  border-left: 2px solid #000000;
+}
+.dark ::-webkit-scrollbar-track {
+  background: #000000;
+  border-left: 2px solid #ffffff;
+}
+::-webkit-scrollbar-thumb {
+  background: #000000;
+  border: 2px solid #ffffff;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: #ffffff;
+  border: 2px solid #000000;
+}
+
+/* Digital Dither Radial Gradients for authentic retro UI feel */
+.dither-bg-light {
+  background-image: radial-gradient(#d1d5db 1px, transparent 1px);
+  background-size: 8px 8px;
+}
+.dither-bg-dark {
+  background-image: radial-gradient(#1f2937 1px, transparent 1px);
+  background-size: 8px 8px;
+}
+
+/* Sketchy dotted lines and textures */
+.sketch-line-bottom {
+  border-bottom: 2px dotted currentColor;
+}
+
+/* Handdrawn-like strikethrough for deleted items */
+.deleted-strike-line {
+  position: relative;
+}
+.deleted-strike-line::after {
+  content: '';
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  top: 50%;
+  height: 2px;
+  background-color: currentColor;
+  transform: rotate(-1.5deg);
+  z-index: 10;
+  pointer-events: none;
+}
+

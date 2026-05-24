@@ -1,0 +1,6 @@
+{
+  "name": "PixelClip",
+  "description": "Minimalist digital brutalism and retro pixel-art desktop clipboard manager with deep client-side state logic.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
