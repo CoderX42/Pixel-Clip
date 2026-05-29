@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, watch, computed } from 'vue';
+import { ref, watch, computed, onMounted, onUnmounted } from 'vue';
+import type { UnlistenFn } from '@tauri-apps/api/event';
 import { ClipItem, AppSettings, SidebarTab, ClipType } from './types';
 import { INITIAL_CLIPS, INITIAL_SETTINGS } from './data/initialData';
 import SettingsModal from './components/SettingsModal.vue';
@@ -7,19 +8,27 @@ import ClipboardCard from './components/ClipboardCard.vue';
 import AddClipWidget from './components/AddClipWidget.vue';
 import DraftsWorkspace from './components/DraftsWorkspace.vue';
 import SyncHub from './components/SyncHub.vue';
-import { 
-  Clipboard, 
-  History, 
-  Pin, 
-  FileEdit, 
-  Trash2, 
-  Settings, 
-  Sun, 
-  Moon, 
-  Search, 
-  LayoutList, 
-  LayoutGrid, 
-  Columns3, 
+import { copyToClipboard } from './services/clipboard';
+import {
+  loadClips, saveClip, saveClipUpdate, removeClip, restoreClipItem, emptyTrash,
+  loadSettings, saveSettings, getStoragePath,
+} from './services/store';
+import {
+  onClipboardChange, type ClipItem as TauriClipItem,
+} from './services/tauri';
+import {
+  Clipboard,
+  History,
+  Pin,
+  FileEdit,
+  Trash2,
+  Settings,
+  Sun,
+  Moon,
+  Search,
+  LayoutList,
+  LayoutGrid,
+  Columns3,
   Image as ImageIcon,
   AlertTriangle,
   RotateCcw,
@@ -28,32 +37,89 @@ import {
   Network
 } from 'lucide-vue-next';
 
-// 1. Core Reactive States loaded with localStorage fallback
-const clips = ref<ClipItem[]>(INITIAL_CLIPS);
-const savedClips = localStorage.getItem('pixelclip_clips');
-if (savedClips) {
-  try {
-    clips.value = JSON.parse(savedClips);
-  } catch (e) {
-    console.error(e);
-  }
-}
-
+// 1. Core Reactive States (Tauri SQLite backed)
+const clips = ref<ClipItem[]>([]);
 const settings = ref<AppSettings>(INITIAL_SETTINGS);
-const savedSettings = localStorage.getItem('pixelclip_settings');
-if (savedSettings) {
-  try {
-    settings.value = JSON.parse(savedSettings);
-  } catch (e) {
-    console.error(e);
-  }
-}
-
 const isDarkMode = ref<boolean>(false);
-const savedDarkMode = localStorage.getItem('pixelclip_dark_mode');
-if (savedDarkMode) {
-  isDarkMode.value = savedDarkMode === 'true';
-}
+
+// Tauri event unlisten handles
+let unlistenClipboard: UnlistenFn | null = null;
+
+// Load from Tauri SQLite on mount
+onMounted(async () => {
+  try {
+    const [loadedClips, loadedSettings] = await Promise.all([
+      loadClips(),
+      loadSettings(),
+    ]);
+    clips.value = loadedClips.length > 0 ? loadedClips as ClipItem[] : INITIAL_CLIPS;
+    settings.value = loadedSettings;
+    isDarkMode.value = loadedSettings.dark_mode;
+    // Sync storage path from actual DB location
+    const dbPath = await getStoragePath();
+    if (dbPath) {
+      settings.value.storage_path = dbPath;
+    }
+  } catch (e) {
+    console.error('[App] Failed to load from Tauri store:', e);
+    clips.value = INITIAL_CLIPS;
+    settings.value = INITIAL_SETTINGS;
+  }
+
+  // Listen for native clipboard changes from Rust
+  unlistenClipboard = await onClipboardChange(async (clip: TauriClipItem) => {
+    const mapped: ClipItem = {
+      id: clip.id,
+      type: clip.type as ClipType,
+      content: clip.content,
+      title: clip.title,
+      subtitle: clip.subtitle,
+      timestamp: clip.timestamp,
+      fullDateTime: clip.full_date_time,
+      sizeInfo: clip.size_info,
+      codeLanguage: clip.code_language,
+      imageUrl: clip.image_url,
+      pinned: clip.pinned,
+      isDraft: clip.is_draft,
+      isDeleted: clip.is_deleted,
+      deletedAt: clip.deleted_at,
+      remainingDays: clip.remaining_days ?? undefined,
+      content_hash: clip.content_hash,
+      tags: clip.tags ? clip.tags.split(',').map(t => t.trim()) : undefined,
+      ocr_text: clip.ocr_text,
+      source_app: clip.source_app,
+      device_id: clip.device_id,
+    };
+    // Persist to SQLite
+    try {
+      await saveClip({
+        ...mapped,
+        full_date_time: mapped.fullDateTime,
+        code_language: mapped.codeLanguage,
+        image_url: mapped.imageUrl,
+        is_draft: mapped.isDraft,
+        is_deleted: mapped.isDeleted,
+        deleted_at: mapped.deletedAt,
+        remaining_days: mapped.remainingDays,
+        content_hash: mapped.content_hash,
+        ocr_text: mapped.ocr_text,
+        source_app: mapped.source_app,
+        device_id: mapped.device_id,
+        tags: mapped.tags?.join(',') ?? undefined,
+      } as any);
+    } catch (e) {
+      console.error('[App] Failed to save clipboard clip:', e);
+    }
+    clips.value = [mapped, ...clips.value];
+    triggerToast('📋 检测到系统剪贴板新内容');
+  });
+});
+
+onUnmounted(() => {
+  if (unlistenClipboard) {
+    unlistenClipboard();
+  }
+});
 
 // 2. Secondary layout & interaction states
 const activeTab = ref<SidebarTab>('history');
@@ -64,17 +130,19 @@ const isSettingsOpen = ref(false);
 const mobileMenuOpen = ref(false);
 const toastMessage = ref<string | null>(null);
 
-// 3. LocalStorage persistence watch loops
-watch(clips, (newVal) => {
-  localStorage.setItem('pixelclip_clips', JSON.stringify(newVal));
-}, { deep: true });
-
-watch(settings, (newVal) => {
-  localStorage.setItem('pixelclip_settings', JSON.stringify(newVal));
+// 3. Settings persistence to Tauri SQLite
+watch(settings, async (newVal) => {
+  try {
+    await saveSettings({
+      ...newVal,
+      dark_mode: isDarkMode.value,
+    });
+  } catch (e) {
+    console.error('[App] Failed to save settings:', e);
+  }
 }, { deep: true });
 
 watch(isDarkMode, (newVal) => {
-  localStorage.setItem('pixelclip_dark_mode', newVal.toString());
   if (newVal) {
     document.documentElement.classList.add('dark');
   } else {
@@ -92,25 +160,24 @@ const triggerToast = (msg: string) => {
   }, 3000);
 };
 
-// 5. Simulated System Clipboard trigger
-const handleCopyToClipboard = (content: string) => {
-  navigator.clipboard.writeText(content)
-    .then(() => {
-      triggerToast("🚀 已复制到系统剪切板！");
-    })
-    .catch((err) => {
-      console.error("Copy failed: ", err);
-      triggerToast("⚠️ 写入剪切板失败，请重试");
-    });
+// 5. Native clipboard write via Tauri
+const handleCopyToClipboard = async (content: string) => {
+  try {
+    await copyToClipboard(content);
+    triggerToast("🚀 已复制到系统剪切板！");
+  } catch (err) {
+    console.error("Copy failed: ", err);
+    triggerToast("⚠️ 写入剪切板失败，请重试");
+  }
 };
 
-// 6. Action Functions for custom clips
-const handleAddClip = (
-  type: ClipType, 
-  content: string, 
-  extra?: { 
-    title?: string; 
-    subtitle?: string; 
+// 6. Action Functions for custom clips (Tauri SQLite backed)
+const handleAddClip = async (
+  type: ClipType,
+  content: string,
+  extra?: {
+    title?: string;
+    subtitle?: string;
     codeLanguage?: string;
     tags?: string[];
     source_app?: string;
@@ -121,12 +188,11 @@ const handleAddClip = (
   const timeStr = '今天 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   const newId = `manual-${Date.now()}`;
   const dHash = Math.random().toString(16).substring(2, 8);
-  
-  // Character size calculations
-  const sizeInfo = type === 'text' 
-    ? `${content.length} 字` 
-    : type === 'code' 
-    ? `${content.split('\n').length} 行` 
+
+  const sizeInfo = type === 'text'
+    ? `${content.length} 字`
+    : type === 'code'
+    ? `${content.split('\n').length} 行`
     : '手动录入';
 
   const newClip: ClipItem = {
@@ -149,79 +215,205 @@ const handleAddClip = (
     content_hash: dHash
   };
 
-  clips.value = [newClip, ...clips.value];
-  triggerToast("✨ 新剪贴载入内存中！");
+  try {
+    await saveClip({
+      ...newClip,
+      full_date_time: newClip.fullDateTime,
+      code_language: newClip.codeLanguage,
+      image_url: newClip.imageUrl,
+      is_draft: newClip.isDraft,
+      is_deleted: newClip.isDeleted,
+      deleted_at: newClip.deletedAt,
+      remaining_days: newClip.remainingDays,
+      content_hash: newClip.content_hash,
+      ocr_text: newClip.ocr_text,
+      source_app: newClip.source_app,
+      device_id: newClip.device_id,
+      tags: newClip.tags?.join(',') ?? undefined,
+    } as any);
+    clips.value = [newClip, ...clips.value];
+    triggerToast("✨ 新剪贴载入内存中！");
+  } catch (e) {
+    console.error('[App] Failed to add clip:', e);
+    triggerToast("⚠️ 保存失败");
+  }
 };
 
-// V2 Sync & Tag helpers
-const handleSimulateMobileClip = (simulatedClip: ClipItem) => {
-  clips.value = [simulatedClip, ...clips.value];
+const handleSimulateMobileClip = async (simulatedClip: ClipItem) => {
+  try {
+    await saveClip({
+      ...simulatedClip,
+      full_date_time: simulatedClip.fullDateTime,
+      code_language: simulatedClip.codeLanguage,
+      image_url: simulatedClip.imageUrl,
+      is_draft: simulatedClip.isDraft,
+      is_deleted: simulatedClip.isDeleted,
+      deleted_at: simulatedClip.deletedAt,
+      remaining_days: simulatedClip.remainingDays,
+      content_hash: simulatedClip.content_hash,
+      ocr_text: simulatedClip.ocr_text,
+      source_app: simulatedClip.source_app,
+      device_id: simulatedClip.device_id,
+      tags: simulatedClip.tags?.join(',') ?? undefined,
+    } as any);
+    clips.value = [simulatedClip, ...clips.value];
+  } catch (e) {
+    console.error('[App] Failed to simulate mobile clip:', e);
+  }
 };
 
-const handleUpdateClip = (id: string, updatedFields: Partial<ClipItem>) => {
-  clips.value = clips.value.map(c => c.id === id ? { ...c, ...updatedFields } : c);
+const handleUpdateClip = async (id: string, updatedFields: Partial<ClipItem>) => {
+  const clip = clips.value.find(c => c.id === id);
+  if (!clip) return;
+  const updated = { ...clip, ...updatedFields };
+  try {
+    await saveClipUpdate({
+      ...updated,
+      full_date_time: updated.fullDateTime,
+      code_language: updated.codeLanguage,
+      image_url: updated.imageUrl,
+      is_draft: updated.isDraft,
+      is_deleted: updated.isDeleted,
+      deleted_at: updated.deletedAt,
+      remaining_days: updated.remainingDays,
+      content_hash: updated.content_hash,
+      ocr_text: updated.ocr_text,
+      source_app: updated.source_app,
+      device_id: updated.device_id,
+      tags: updated.tags?.join(',') ?? undefined,
+    } as any);
+    clips.value = clips.value.map(c => c.id === id ? updated : c);
+  } catch (e) {
+    console.error('[App] Failed to update clip:', e);
+  }
 };
 
 const filterByTag = (tag: string) => {
   searchQuery.value = tag;
   activeTab.value = 'history';
-  triggerToast(`🔍 FTS5 目录索引：正在快速搜寻含有 #${tag} 标签的物料`);
+  triggerToast(`🔍 正在搜寻含有 #${tag} 标签的物料`);
 };
 
+const handleTogglePin = async (id: string) => {
+  const clip = clips.value.find(c => c.id === id);
+  if (!clip) return;
+  const nextState = !clip.pinned;
+  const updated = { ...clip, pinned: nextState };
+  try {
+    await saveClipUpdate({
+      ...updated,
+      full_date_time: updated.fullDateTime,
+      code_language: updated.codeLanguage,
+      image_url: updated.imageUrl,
+      is_draft: updated.isDraft,
+      is_deleted: updated.isDeleted,
+      deleted_at: updated.deletedAt,
+      remaining_days: updated.remainingDays,
+      content_hash: updated.content_hash,
+      ocr_text: updated.ocr_text,
+      source_app: updated.source_app,
+      device_id: updated.device_id,
+      tags: updated.tags?.join(',') ?? undefined,
+    } as any);
+    clips.value = clips.value.map(c => c.id === id ? updated : c);
+    triggerToast(nextState ? "📌 已置顶至最前" : "📍 已取消常驻置顶");
+  } catch (e) {
+    console.error('[App] Failed to toggle pin:', e);
+  }
+};
 
-const handleTogglePin = (id: string) => {
-  clips.value = clips.value.map(c => {
-    if (c.id === id) {
-      const nextState = !c.pinned;
-      triggerToast(nextState ? "📌 已置顶至最前" : "📍 已取消常驻置顶");
-      return { ...c, pinned: nextState };
+const handleDeleteClip = async (id: string) => {
+  const clip = clips.value.find(c => c.id === id);
+  if (!clip) return;
+
+  if (clip.isDeleted) {
+    // Permanent delete
+    try {
+      await removeClip(id);
+      clips.value = clips.value.filter(c => c.id !== id);
+      triggerToast("🔥 已永久删除");
+    } catch (e) {
+      console.error('[App] Failed to permanently delete:', e);
     }
-    return c;
-  });
-};
-
-const handleDeleteClip = (id: string) => {
-  clips.value = clips.value.map(c => {
-    if (c.id === id) {
-      if (c.isDeleted) {
-        // Prepare for full removal
-        return null;
-      } else {
-        triggerToast(c.isDraft ? "🗑️ 草稿已移入回收站" : "🗑️ 剪切数据已丢进回收站");
-        return { 
-          ...c, 
-          isDeleted: true, 
-          deletedAt: new Date().toISOString(),
-          remainingDays: 30 
-        };
-      }
+  } else {
+    // Move to trash
+    const updated = {
+      ...clip,
+      isDeleted: true,
+      deletedAt: new Date().toISOString(),
+      remainingDays: 30
+    };
+    try {
+      await saveClipUpdate({
+        ...updated,
+        full_date_time: updated.fullDateTime,
+        code_language: updated.codeLanguage,
+        image_url: updated.imageUrl,
+        is_draft: updated.isDraft,
+        is_deleted: updated.isDeleted,
+        deleted_at: updated.deletedAt,
+        remaining_days: updated.remainingDays,
+        content_hash: updated.content_hash,
+        ocr_text: updated.ocr_text,
+        source_app: updated.source_app,
+        device_id: updated.device_id,
+        tags: updated.tags?.join(',') ?? undefined,
+      } as any);
+      clips.value = clips.value.map(c => c.id === id ? updated : c);
+      triggerToast(clip.isDraft ? "🗑️ 草稿已移入回收站" : "🗑️ 剪切数据已丢进回收站");
+    } catch (e) {
+      console.error('[App] Failed to delete clip:', e);
     }
-    return c;
-  }).filter((x): x is ClipItem => x !== null);
+  }
 };
 
-const handleRestoreClip = (id: string) => {
-  clips.value = clips.value.map(c => {
-    if (c.id === id) {
-      triggerToast("♻️ 记录被完美还原至历史");
-      return { ...c, isDeleted: false, remainingDays: undefined, deletedAt: undefined };
-    }
-    return c;
-  });
+const handleRestoreClip = async (id: string) => {
+  const clip = clips.value.find(c => c.id === id);
+  if (!clip) return;
+  const updated = { ...clip, isDeleted: false, remainingDays: undefined, deletedAt: undefined };
+  try {
+    await saveClipUpdate({
+      ...updated,
+      full_date_time: updated.fullDateTime,
+      code_language: updated.codeLanguage,
+      image_url: updated.imageUrl,
+      is_draft: updated.isDraft,
+      is_deleted: updated.isDeleted,
+      deleted_at: updated.deletedAt,
+      remaining_days: updated.remainingDays,
+      content_hash: updated.content_hash,
+      ocr_text: updated.ocr_text,
+      source_app: updated.source_app,
+      device_id: updated.device_id,
+      tags: updated.tags?.join(',') ?? undefined,
+    } as any);
+    clips.value = clips.value.map(c => c.id === id ? updated : c);
+    triggerToast("♻️ 记录被完美还原至历史");
+  } catch (e) {
+    console.error('[App] Failed to restore clip:', e);
+  }
 };
 
-const handleClearTrash = () => {
-  clips.value = clips.value.filter(c => !c.isDeleted);
-  triggerToast("🔥 回收站已彻底被粉碎清空！");
+const handleClearTrash = async () => {
+  try {
+    await emptyTrash();
+    clips.value = clips.value.filter(c => !c.isDeleted);
+    triggerToast("🔥 回收站已彻底被粉碎清空！");
+  } catch (e) {
+    console.error('[App] Failed to clear trash:', e);
+  }
 };
 
-const handleRestoreAllTrash = () => {
-  clips.value = clips.value.map(c => c.isDeleted ? { ...c, isDeleted: false, remainingDays: undefined } : c);
+const handleRestoreAllTrash = async () => {
+  const trashIds = clips.value.filter(c => c.isDeleted).map(c => c.id);
+  for (const id of trashIds) {
+    await handleRestoreClip(id);
+  }
   triggerToast("♻️ 成功一键还原回收站内所有素材！");
 };
 
 // 7. Draft workspaces triggers
-const handleAddDraft = (title: string, content: string) => {
+const handleAddDraft = async (title: string, content: string) => {
   const timeStr = '今天 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   const newId = `draft-${Date.now()}`;
   const newDraft: ClipItem = {
@@ -236,18 +428,63 @@ const handleAddDraft = (title: string, content: string) => {
     isDraft: true,
     isDeleted: false
   };
-
-  clips.value = [newDraft, ...clips.value];
-  triggerToast("📝 添加空草稿成功，随时保存");
+  try {
+    await saveClip({
+      ...newDraft,
+      full_date_time: newDraft.fullDateTime,
+      code_language: newDraft.codeLanguage,
+      image_url: newDraft.imageUrl,
+      is_draft: newDraft.isDraft,
+      is_deleted: newDraft.isDeleted,
+      deleted_at: newDraft.deletedAt,
+      remaining_days: newDraft.remainingDays,
+      content_hash: newDraft.content_hash,
+      ocr_text: newDraft.ocr_text,
+      source_app: newDraft.source_app,
+      device_id: newDraft.device_id,
+      tags: newDraft.tags?.join(',') ?? undefined,
+    } as any);
+    clips.value = [newDraft, ...clips.value];
+    triggerToast("📝 添加空草稿成功，随时保存");
+  } catch (e) {
+    console.error('[App] Failed to add draft:', e);
+  }
 };
 
-const handleUpdateDraft = (id: string, updates: Partial<ClipItem>) => {
-  clips.value = clips.value.map(c => c.id === id ? { ...c, ...updates } : c);
+const handleUpdateDraft = async (id: string, updates: Partial<ClipItem>) => {
+  const clip = clips.value.find(c => c.id === id);
+  if (!clip) return;
+  const updated = { ...clip, ...updates };
+  try {
+    await saveClipUpdate({
+      ...updated,
+      full_date_time: updated.fullDateTime,
+      code_language: updated.codeLanguage,
+      image_url: updated.imageUrl,
+      is_draft: updated.isDraft,
+      is_deleted: updated.isDeleted,
+      deleted_at: updated.deletedAt,
+      remaining_days: updated.remainingDays,
+      content_hash: updated.content_hash,
+      ocr_text: updated.ocr_text,
+      source_app: updated.source_app,
+      device_id: updated.device_id,
+      tags: updated.tags?.join(',') ?? undefined,
+    } as any);
+    clips.value = clips.value.map(c => c.id === id ? updated : c);
+  } catch (e) {
+    console.error('[App] Failed to update draft:', e);
+  }
 };
 
-const handleClearAllDatabase = () => {
-  clips.value = [];
-  triggerToast("💀 本地浏览器缓存全部抹除完毕！");
+const handleClearAllDatabase = async () => {
+  try {
+    await emptyTrash();
+    clips.value = [];
+    triggerToast("💀 本地数据全部抹除完毕！");
+  } catch (e) {
+    console.error('[App] Failed to clear all data:', e);
+  }
 };
 
 // 8. Computed filtered assets
@@ -280,7 +517,7 @@ const displayedClips = computed(() => {
       const originMatch = c.source_app ? c.source_app.toLowerCase().includes(q) : false;
       const ocrMatch = c.ocr_text ? c.ocr_text.toLowerCase().includes(q) : false;
       const devMatch = c.device_id ? c.device_id.toLowerCase().includes(q) : false;
-      const tagMatch = c.tags ? c.tags.some(tag => tag.toLowerCase().includes(q)) : false;
+      const tagMatch = c.tags ? (Array.isArray(c.tags) ? c.tags.some((tag: string) => tag.toLowerCase().includes(q)) : c.tags.toLowerCase().includes(q)) : false;
       return contentMatch || titleMatch || codeLangMatch || originMatch || ocrMatch || tagMatch || devMatch;
     }
 

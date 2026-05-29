@@ -8,7 +8,8 @@ export const INITIAL_SETTINGS: AppSettings = {
   // V2 syncing settings
   syncInterval: 10, // minutes
   serverUrl: 'ws://127.0.0.1:3000/sync/stream',
-  enableAutomaticListen: true
+  enableAutomaticListen: true,
+  darkMode: false
 };
 
 export const INITIAL_CLIPS: ClipItem[] = [

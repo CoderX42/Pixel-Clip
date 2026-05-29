@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { ref, watch, onMounted } from 'vue';
 import { AppSettings } from '../types';
 import { ArrowLeft, Folder, RotateCw, Keyboard, Trash2, Check } from 'lucide-vue-next';
+import { setAutostart, isAutostartEnabled } from '../services/tauri';
 
 const props = defineProps<{
   isOpen: boolean;
@@ -26,29 +27,60 @@ const storagePath = ref(props.settings.storagePath);
 const isEditingPath = ref(false);
 const gitSyncUrl = ref(props.settings.gitSyncUrl);
 const hotkey = ref(props.settings.hotkey);
+const syncInterval = ref(props.settings.syncInterval);
+const serverUrl = ref(props.settings.serverUrl);
+const enableAutomaticListen = ref(props.settings.enableAutomaticListen);
 const isRecordingHotkey = ref(false);
 const showClearConfirm = ref(false);
 const showSavedFeedback = ref(false);
 
+// Load actual autostart status from OS on mount
+onMounted(async () => {
+  try {
+    autoStart.value = await isAutostartEnabled();
+  } catch (e) {
+    console.error('[Settings] Failed to get autostart status:', e);
+  }
+});
+
 // Sync initial values when modal opens
-watch(() => props.isOpen, (newVal) => {
+watch(() => props.isOpen, async (newVal) => {
   if (newVal) {
     autoStart.value = props.settings.autoStart;
     storagePath.value = props.settings.storagePath;
     gitSyncUrl.value = props.settings.gitSyncUrl;
     hotkey.value = props.settings.hotkey;
+    syncInterval.value = props.settings.syncInterval;
+    serverUrl.value = props.settings.serverUrl;
+    enableAutomaticListen.value = props.settings.enableAutomaticListen;
     isRecordingHotkey.value = false;
     showClearConfirm.value = false;
     showSavedFeedback.value = false;
+    try {
+      autoStart.value = await isAutostartEnabled();
+    } catch (e) {
+      // ignore
+    }
   }
 });
 
-const handleSave = () => {
+const handleSave = async () => {
+  // Apply autostart setting via Tauri
+  try {
+    await setAutostart(autoStart.value);
+  } catch (e) {
+    console.error('[Settings] Failed to set autostart:', e);
+  }
+
   emit('save', {
     autoStart: autoStart.value,
     storagePath: storagePath.value,
     gitSyncUrl: gitSyncUrl.value,
-    hotkey: hotkey.value
+    hotkey: hotkey.value,
+    syncInterval: syncInterval.value,
+    serverUrl: serverUrl.value,
+    enableAutomaticListen: enableAutomaticListen.value,
+    darkMode: props.isDarkMode,
   });
   showSavedFeedback.value = true;
   setTimeout(() => {

@@ -1,0 +1,19 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "pixelclip-tauri",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev"],
+      "port": 3000,
+      "cwd": "/Users/karl/code/Pixel-Clip/pixelclip-tauri"
+    },
+    {
+      "name": "pixelclip-vue",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev"],
+      "port": 3001,
+      "cwd": "/Users/karl/code/Pixel-Clip/pixelclip-vue"
+    }
+  ]
+}

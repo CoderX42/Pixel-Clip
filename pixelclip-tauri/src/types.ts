@@ -53,6 +53,7 @@ export interface AppSettings {
   syncInterval: number;
   serverUrl: string;
   enableAutomaticListen: boolean;
+  darkMode: boolean;
 }
 
 export type SidebarTab = 'history' | 'pinned' | 'drafts' | 'recycle' | 'syncHub';

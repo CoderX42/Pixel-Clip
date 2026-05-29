@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { ClipItem } from '../types';
-import { 
-  Pin, 
-  PinOff, 
-  Trash2, 
-  Copy, 
-  Code, 
-  FileText, 
-  Image as ImageIcon, 
-  Link as LinkIcon, 
-  ArrowUpRight, 
-  Check, 
+import { copyToClipboard } from '../services/clipboard';
+import {
+  Pin,
+  PinOff,
+  Trash2,
+  Copy,
+  Code,
+  FileText,
+  Image as ImageIcon,
+  Link as LinkIcon,
+  ArrowUpRight,
+  Check,
   RotateCcw,
   Sparkles,
   Tag as TagIcon,
@@ -49,18 +50,17 @@ const handleCopyClick = () => {
   }, 1800);
 };
 
-const handleCopyOcr = () => {
+const handleCopyOcr = async () => {
   if (!props.item.ocr_text) return;
-  navigator.clipboard.writeText(props.item.ocr_text)
-    .then(() => {
-      ocrCopied.value = true;
-      setTimeout(() => {
-        ocrCopied.value = false;
-      }, 1800);
-    })
-    .catch((err) => {
-      console.error(err);
-    });
+  try {
+    await copyToClipboard(props.item.ocr_text);
+    ocrCopied.value = true;
+    setTimeout(() => {
+      ocrCopied.value = false;
+    }, 1800);
+  } catch (err) {
+    console.error(err);
+  }
 };
 
 // Determine type label

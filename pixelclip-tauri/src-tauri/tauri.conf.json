@@ -1,0 +1,73 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PixelClip",
+  "version": "0.1.0",
+  "identifier": "com.coderx42.pixelclip",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://localhost:3000",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "PixelClip - 像素剪切板",
+        "width": 1280,
+        "height": 860,
+        "minWidth": 860,
+        "minHeight": 600,
+        "center": true,
+        "visible": true,
+        "decorations": true,
+        "transparent": false,
+        "fullscreen": false,
+        "resizable": true,
+        "focus": true
+      }
+    ],
+    "security": {
+      "csp": null,
+      "capabilities": [
+        {
+          "identifier": "default",
+          "description": "Default capabilities for PixelClip",
+          "windows": ["main"],
+          "permissions": [
+            "core:default",
+            "clipboard-manager:allow-read-text",
+            "clipboard-manager:allow-write-text",
+            "clipboard-manager:allow-read-image",
+            "clipboard-manager:allow-write-image",
+            "global-shortcut:allow-is-registered",
+            "global-shortcut:allow-register",
+            "global-shortcut:allow-unregister",
+            "autostart:allow-enable",
+            "autostart:allow-disable",
+            "autostart:allow-is-enabled",
+            "sql:allow-load",
+            "sql:allow-execute",
+            "sql:allow-select"
+          ]
+        }
+      ]
+    },
+    "withGlobalTauri": false,
+    "macOSPrivateApi": true
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["dmg", "app", "appimage", "msi", "nsis"],
+    "icon": [
+      "icons/icon.png"
+    ],
+    "macOS": {
+      "frameworks": [],
+      "minimumSystemVersion": "10.15",
+      "dmg": {
+        "backgroundColor": "#ffffff"
+      }
+    }
+  }
+}
